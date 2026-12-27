@@ -1,0 +1,29 @@
+# Maintainer: bonbon <mail at jan-schmitt dot eu>
+pkgname=chuwi-hi10-max-camera-dkms
+_pkgname=chuwi-hi10-max-camera
+pkgver=1.0.0
+pkgrel=1
+pkgdesc="GC5035/GC8034 camera drivers, IPU6 bridge and libcamera tuning for the CHUWI Hi10 Max (DKMS)"
+arch=('x86_64')
+url="https://github.com/bonbon08/chuwi-hi10-max-camera"
+license=('GPL-2.0-only')
+depends=('dkms' 'libcamera' 'libcamera-ipa' 'pipewire-libcamera')
+optdepends=('wireplumber: hide the raw IPU6 /dev/video nodes from applications'
+            'gst-plugin-libcamera: direct libcamerasrc access from GStreamer')
+source=("$_pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+package() {
+  cd "$_pkgname-$pkgver"
+
+  local dest="$pkgdir/usr/src/$_pkgname-$pkgver"
+  install -Dm644 Makefile -t "$dest"
+  install -Dm644 src/*.c -t "$dest/src"
+  sed "s/@PKGVER@/$pkgver/" dkms.conf > "$dest/dkms.conf"
+
+  install -Dm644 modprobe.d/chuwi-hi10-max-camera.conf -t "$pkgdir/usr/lib/modprobe.d"
+  install -Dm644 libcamera/simple/*.yaml -t "$pkgdir/usr/share/libcamera/ipa/simple"
+  install -Dm644 wireplumber/50-chuwi-hi10-max-camera.conf -t "$pkgdir/usr/share/wireplumber/wireplumber.conf.d"
+  install -Dm644 README.md -t "$pkgdir/usr/share/doc/$pkgname"
+  install -Dm644 LICENSE -t "$pkgdir/usr/share/licenses/$pkgname"
+}

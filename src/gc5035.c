@@ -1565,8 +1565,7 @@ static int gc5035_set_fmt(struct v4l2_subdev *sd,
 				      fmt->format.height);
 
 
-	//fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
-	fmt->format.code = MEDIA_BUS_FMT_SGRBG10_1X10;
+	fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
 	fmt->format.width = mode->width;
 	fmt->format.height = mode->height;
 	fmt->format.field = V4L2_FIELD_NONE;
@@ -1610,8 +1609,7 @@ static int gc5035_get_fmt(struct v4l2_subdev *sd,
 	} else {
 		fmt->format.width = mode->width;
 		fmt->format.height = mode->height;
-		//fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
-		fmt->format.code = MEDIA_BUS_FMT_SGRBG10_1X10;
+		fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
 		fmt->format.field = V4L2_FIELD_NONE;
 	}
 	mutex_unlock(&gc5035->mutex);
@@ -1626,8 +1624,7 @@ static int gc5035_enum_mbus_code(struct v4l2_subdev *sd,
 	if (code->index != 0)
 		return -EINVAL;
 
-	//code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
-	code->code = MEDIA_BUS_FMT_SGRBG10_1X10;
+	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
 
 	return 0;
 }
@@ -1639,8 +1636,7 @@ static int gc5035_enum_frame_sizes(struct v4l2_subdev *sd,
 	if (fse->index >= ARRAY_SIZE(gc5035_modes))
 		return -EINVAL;
 
-	//if (fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
-	if (fse->code != MEDIA_BUS_FMT_SGRBG10_1X10)
+	if (fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
 		return -EINVAL;
 
 	fse->min_width  = gc5035_modes[fse->index].width;
@@ -1994,6 +1990,7 @@ static int gc5035_initialize_controls(struct gc5035 *gc5035)
 {
 	const struct gc5035_mode *mode;
 	struct v4l2_ctrl_handler *handler;
+	struct v4l2_fwnode_device_properties props;
 	struct v4l2_ctrl *ctrl;
 	u64 exposure_max;
 	u32 h_blank, vblank_def;
@@ -2001,7 +1998,7 @@ static int gc5035_initialize_controls(struct gc5035 *gc5035)
 
 	handler = &gc5035->ctrl_handler;
 	mode = gc5035->cur_mode;
-	ret = v4l2_ctrl_handler_init(handler, 8);
+	ret = v4l2_ctrl_handler_init(handler, 10);
 	if (ret)
 		return ret;
 
@@ -2046,6 +2043,12 @@ static int gc5035_initialize_controls(struct gc5035 *gc5035)
 				     V4L2_CID_TEST_PATTERN,
 				     ARRAY_SIZE(gc5035_test_pattern_menu) - 1,
 				     0, 0, gc5035_test_pattern_menu);
+
+	ret = v4l2_fwnode_device_parse(&gc5035->client->dev, &props);
+	if (ret)
+		goto err_free_handler;
+
+	v4l2_ctrl_new_fwnode_properties(handler, &gc5035_ctrl_ops, &props);
 
 	if (handler->error) {
 		ret = handler->error;

@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: CC0-1.0
+# libcamera soft-ISP tuning for the gc5035 on the CHUWI Hi10 Max.
+# Not calibrated against a colour chart: fixed 10-bit black level (64),
+# grey-world AWB and a mild saturation matrix (s = 1.4, rows sum to 1 so
+# neutral greys stay neutral).
+%YAML 1.1
+---
+version: 1
+algorithms:
+  - BlackLevel:
+      blackLevel: 4096
+  - Awb:
+  - Ccm:
+      ccms:
+        - ct: 6500
+          ccm: [ 1.2804, -0.2348, -0.0456,
+                -0.1196,  1.1652, -0.0456,
+                -0.1196, -0.2348,  1.3544 ]
+  - Adjust:
+  - Agc:
+...
