@@ -40,9 +40,9 @@ An AUR package `chuwi-hi10-max-camera-dkms` is planned.
 Manual:
 
 ```sh
-sudo cp -r . /usr/src/chuwi-hi10-max-camera-1.0.0
-sudo sed -i 's/@PKGVER@/1.0.0/' /usr/src/chuwi-hi10-max-camera-1.0.0/dkms.conf
-sudo dkms install chuwi-hi10-max-camera/1.0.0
+sudo cp -r . /usr/src/chuwi-hi10-max-camera-1.1.0
+sudo sed -i 's/@PKGVER@/1.1.0/' /usr/src/chuwi-hi10-max-camera-1.1.0/dkms.conf
+sudo dkms install chuwi-hi10-max-camera/1.1.0
 sudo install -Dm644 modprobe.d/*.conf -t /etc/modprobe.d
 sudo install -Dm644 libcamera/simple/*.yaml -t /usr/share/libcamera/ipa/simple
 sudo install -Dm644 wireplumber/*.conf -t /etc/wireplumber/wireplumber.conf.d
@@ -68,11 +68,24 @@ wpctl status        # Video -> Sources: front and rear camera
 - GC5035: exposes the `orientation`/`rotation` controls from firmware, so
   libcamera names it "Internal front camera" instead of "gc5035".
 - Added libcamera tuning files and the WirePlumber rule.
+- Low light (1.1.0): both sensors may expose longer than one frame; the driver
+  then stretches the frame, so the frame rate drops to about half (≈12 fps)
+  instead of the picture staying dark. Gain goes up to 32x (front) and 16x
+  (rear), with the sensor's digital gain above the analogue range.
+- GC8034 (1.1.0): `V4L2_CID_ANALOGUE_GAIN` is now a linear gain (256 = 1x)
+  split into analogue step plus digital gain, instead of the raw index of
+  seven coarse steps. That index made libcamera's AGC hunt, so the rear
+  picture kept pulsing in brightness.
 
 ## Known limitations
 
 - No colour-chart calibration: colours are noticeably better than with the
-  libcamera defaults, but not accurate. The rear camera has a slightly pink
+  libcamera defaults, but not accurate. libcamera's white balance assumes the
+  scene averages to grey, so a frame dominated by one colour (e.g. a green
+  terminal) gets a cast in the opposite colour.
+- libcamera's AGC moves in small steps, so the first time a camera is opened
+  after login it takes a few seconds to reach full brightness in a dark room.
+  High gain in very dark rooms means visible noise. The rear camera has a slightly pink
   centre (lens shading), which the libcamera software ISP doesn't correct.
 - No autofocus. The rear camera's VCM (`dw9714`, `0x0c`) isn't bound.
 - Raw `/dev/video*` nodes can't be used directly (e.g. in VLC). Use

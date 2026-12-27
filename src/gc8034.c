@@ -140,6 +140,19 @@
 #define GC8034_EXP_DEF			2246
 
 /*
+ * The exposure may be longer than the frame set through V4L2_CID_VBLANK: the
+ * frame is then stretched to fit it, trading frame rate for brightness in low
+ * light (down to half the default frame rate).
+ */
+#define GC8034_EXP_MAX(height) \
+	round_down(2 * ((height) + GC8034_VBLANK_MIN) - GC8034_EXP_MARGIN, \
+		   GC8034_EXP_STEP)
+
+/* Total gain in 1/256 steps: analogue step plus digital gain for the rest. */
+#define GC8034_GAIN_MIN			256
+#define GC8034_GAIN_MAX			(16 * GC8034_GAIN_MIN)
+
+/*
  * The register table has only been tested with a 19.2 MHz external clock. The
  * vendor code declares 336 MHz and 30 fps for a 24 MHz clock; at 19.2 MHz
  * everything runs at 0.8 times that: 268.8 MHz and 24 fps, as measured. The
@@ -181,12 +194,17 @@ static const char * const gc8034_supply_name[] = {
 };
 
 /*
- * V4L2_CID_ANALOGUE_GAIN is the value of register 0xb6, the index of the
- * analogue gain step. Only the seven steps the vendor code uses are exposed.
- * Each step also needs a set of analogue bias registers to be rewritten; the
- * sequence selects its own pages through register 0xfe. The digital gain is
- * left at the 1.0x the register table programs.
+ * V4L2_CID_ANALOGUE_GAIN is the total gain in 1/256 steps (256 = 1.0x), so
+ * that the AGC can regulate smoothly. It is split, as in the vendor code, into
+ * the largest of the seven analogue steps (register 0xb6) that fits and the
+ * digital gain (registers 0xb1/0xb2, 1/256 steps) for the rest. Each analogue
+ * step also needs a set of analogue bias registers to be rewritten; the
+ * sequence selects its own pages through register 0xfe.
  */
+static const u16 gc8034_again_level[] = {
+	256, 352, 499, 691, 973, 1382, 1961,
+};
+
 static const u8 gc8034_agc_bias_reg[] = {
 	0xfe, 0x20, 0x33, 0xfe, 0xdf, 0xe7, 0xe8,
 	0xe9, 0xea, 0xeb, 0xec, 0xed, 0xee, 0xfe,
@@ -546,8 +564,7 @@ static int gc8034_update_ctrls(struct gc8034 *gc8034,
 	if (ret)
 		return ret;
 
-	exposure_max = round_down(format->height + gc8034->vblank->val -
-				  GC8034_EXP_MARGIN, GC8034_EXP_STEP);
+	exposure_max = GC8034_EXP_MAX(format->height);
 
 	return __v4l2_ctrl_modify_range(gc8034->exposure, GC8034_EXP_MIN,
 					exposure_max, GC8034_EXP_STEP,
@@ -727,10 +744,17 @@ static int gc8034_get_frame_desc(struct v4l2_subdev *sd, unsigned int pad,
 	return 0;
 }
 
-static int gc8034_set_analogue_gain(struct gc8034 *gc8034, u32 idx)
+static int gc8034_set_gain(struct gc8034 *gc8034, u32 gain)
 {
-	unsigned int i;
+	unsigned int i, idx = 0;
+	u32 dgain;
 	int ret = 0;
+
+	for (i = 0; i < ARRAY_SIZE(gc8034_again_level); i++)
+		if (gain >= gc8034_again_level[i])
+			idx = i;
+
+	dgain = gain * GC8034_DIGITAL_GAIN_1X / gc8034_again_level[idx];
 
 	cci_write(gc8034->regmap, GC8034_REG_ANALOGUE_GAIN, idx, &ret);
 
@@ -738,7 +762,24 @@ static int gc8034_set_analogue_gain(struct gc8034 *gc8034, u32 idx)
 		cci_write(gc8034->regmap, CCI_REG8(gc8034_agc_bias_reg[i]),
 			  gc8034_agc_bias[idx][i], &ret);
 
+	/* The bias sequence ends on page 0, where the digital gain lives. */
+	cci_write(gc8034->regmap, GC8034_REG_DIGITAL_GAIN, dgain & 0xffc, &ret);
+
 	return ret;
+}
+
+static int gc8034_write_vblank(struct gc8034 *gc8034,
+			       const struct v4l2_mbus_framefmt *format)
+{
+	s32 vblank = max_t(s32, gc8034->vblank->val,
+			   gc8034->exposure->val + GC8034_EXP_MARGIN -
+			   (s32)format->height);
+
+	vblank = min_t(s32, vblank, GC8034_VTS_MAX - format->height);
+
+	/* The register holds an offset, not the VTS. */
+	return cci_write(gc8034->regmap, GC8034_REG_BLANKING,
+			 vblank - GC8034_BLANKING_OFFSET, NULL);
 }
 
 static int gc8034_set_ctrl(struct v4l2_ctrl *ctrl)
@@ -747,23 +788,10 @@ static int gc8034_set_ctrl(struct v4l2_ctrl *ctrl)
 		container_of(ctrl->handler, struct gc8034, ctrls);
 	const struct v4l2_mbus_framefmt *format;
 	struct v4l2_subdev_state *state;
-	s64 exposure_max;
 	int ret;
 
 	state = v4l2_subdev_get_locked_active_state(&gc8034->sd);
 	format = v4l2_subdev_state_get_format(state, 0);
-
-	if (ctrl->id == V4L2_CID_VBLANK) {
-		exposure_max = round_down(format->height + ctrl->val -
-					  GC8034_EXP_MARGIN, GC8034_EXP_STEP);
-		ret = __v4l2_ctrl_modify_range(gc8034->exposure,
-					       GC8034_EXP_MIN, exposure_max,
-					       GC8034_EXP_STEP,
-					       min_t(s64, GC8034_EXP_DEF,
-						     exposure_max));
-		if (ret)
-			return ret;
-	}
 
 	if (!pm_runtime_get_if_active(gc8034->dev))
 		return 0;
@@ -777,14 +805,14 @@ static int gc8034_set_ctrl(struct v4l2_ctrl *ctrl)
 	case V4L2_CID_EXPOSURE:
 		ret = cci_write(gc8034->regmap, GC8034_REG_EXPOSURE,
 				ctrl->val, NULL);
+		if (!ret)
+			ret = gc8034_write_vblank(gc8034, format);
 		break;
 	case V4L2_CID_ANALOGUE_GAIN:
-		ret = gc8034_set_analogue_gain(gc8034, ctrl->val);
+		ret = gc8034_set_gain(gc8034, ctrl->val);
 		break;
 	case V4L2_CID_VBLANK:
-		/* The register holds an offset, not the VTS. */
-		ret = cci_write(gc8034->regmap, GC8034_REG_BLANKING,
-				ctrl->val - GC8034_BLANKING_OFFSET, NULL);
+		ret = gc8034_write_vblank(gc8034, format);
 		break;
 	default:
 		ret = -EINVAL;
@@ -1000,15 +1028,14 @@ static int gc8034_init_controls(struct gc8034 *gc8034)
 					   GC8034_HTS - GC8034_WIDTH, 1,
 					   GC8034_HTS - GC8034_WIDTH);
 
-	exposure_max = round_down(GC8034_HEIGHT + GC8034_VBLANK_MIN -
-				  GC8034_EXP_MARGIN, GC8034_EXP_STEP);
+	exposure_max = GC8034_EXP_MAX(GC8034_HEIGHT);
 	gc8034->exposure = v4l2_ctrl_new_std(ctrl_hdlr, &gc8034_ctrl_ops,
 					     V4L2_CID_EXPOSURE, GC8034_EXP_MIN,
 					     exposure_max, GC8034_EXP_STEP,
 					     GC8034_EXP_DEF);
 
 	v4l2_ctrl_new_std(ctrl_hdlr, &gc8034_ctrl_ops, V4L2_CID_ANALOGUE_GAIN,
-			  0, ARRAY_SIZE(gc8034_agc_bias) - 1, 1, 0);
+			  GC8034_GAIN_MIN, GC8034_GAIN_MAX, 1, GC8034_GAIN_MIN);
 
 	v4l2_ctrl_new_fwnode_properties(ctrl_hdlr, &gc8034_ctrl_ops, &props);
 

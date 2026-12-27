@@ -56,7 +56,8 @@
 /* Analog gain control */
 #define GC5035_REG_ANALOG_GAIN				0xb6
 #define GC5035_ANALOG_GAIN_MIN				256
-#define GC5035_ANALOG_GAIN_MAX				(16 * GC5035_ANALOG_GAIN_MIN)
+/* 16x analogue, anything above is made up with the sensor's digital gain. */
+#define GC5035_ANALOG_GAIN_MAX				(32 * GC5035_ANALOG_GAIN_MIN)
 #define GC5035_ANALOG_GAIN_STEP				1
 #define GC5035_ANALOG_GAIN_DEFAULT			GC5035_ANALOG_GAIN_MIN
 
@@ -230,6 +231,17 @@ struct gc5035 {
 	bool streaming;
 	const struct gc5035_mode *cur_mode;
 };
+
+/*
+ * The exposure may be longer than the frame set through V4L2_CID_VBLANK: the
+ * frame is then stretched to fit it, trading frame rate for brightness in low
+ * light (down to about half the mode's default frame rate).
+ */
+static u32 gc5035_exposure_max(const struct gc5035_mode *mode)
+{
+	return min_t(u32, 2 * mode->vts_def, GC5035_VTS_MAX) -
+	       GC5035_EXPOSURE_MARGIN;
+}
 
 static inline struct gc5035 *to_gc5035(struct v4l2_subdev *sd)
 {
@@ -1586,6 +1598,10 @@ static int gc5035_set_fmt(struct v4l2_subdev *sd,
 		__v4l2_ctrl_modify_range(gc5035->vblank, vblank_def,
 					 GC5035_VTS_MAX - mode->height,
 					 1, vblank_def);
+		__v4l2_ctrl_modify_range(gc5035->exposure,
+					 GC5035_EXPOSURE_MIN,
+					 gc5035_exposure_max(mode),
+					 GC5035_EXPOSURE_STEP, mode->exp_def);
 	}
 	mutex_unlock(&gc5035->mutex);
 
@@ -1820,6 +1836,27 @@ static const struct v4l2_subdev_internal_ops gc5035_internal_ops = {
 };
 #endif
 
+static int gc5035_write_vts(struct gc5035 *gc5035)
+{
+	u32 frame_length = gc5035->cur_mode->height + gc5035->vblank->val;
+	int ret;
+
+	frame_length = max_t(u32, frame_length,
+			     gc5035->exposure->val + GC5035_EXPOSURE_MARGIN);
+	frame_length = min_t(u32, frame_length, GC5035_VTS_MAX);
+
+	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
+	if (ret)
+		return ret;
+
+	ret = gc5035_write_reg(gc5035, GC5035_REG_VTS_H,
+			       (frame_length >> 8) & GC5035_VTS_H_MASK);
+	if (ret)
+		return ret;
+
+	return gc5035_write_reg(gc5035, GC5035_REG_VTS_L, frame_length & 0xff);
+}
+
 static int gc5035_set_exposure(struct gc5035 *gc5035, u32 val)
 {
 	u32 caltime = 0;
@@ -1838,7 +1875,11 @@ static int gc5035_set_exposure(struct gc5035 *gc5035, u32 val)
 	if (ret)
 		return ret;
 
-	return gc5035_write_reg(gc5035, GC5035_REG_EXPOSURE_L, val & 0xff);
+	ret = gc5035_write_reg(gc5035, GC5035_REG_EXPOSURE_L, val & 0xff);
+	if (ret)
+		return ret;
+
+	return gc5035_write_vts(gc5035);
 }
 
 static u32 GC5035_AGC_Param[17][2] = {
@@ -1894,21 +1935,7 @@ static int gc5035_set_analogue_gain(struct gc5035 *gc5035, u32 a_gain)
 
 static int gc5035_set_vblank(struct gc5035 *gc5035, u32 val)
 {
-	int frame_length = 0;
-	int ret;
-
-	frame_length = val + gc5035->cur_mode->height;
-
-	ret = gc5035_write_reg(gc5035, GC5035_PAGE_REG, 0);
-	if (ret)
-		return ret;
-
-	ret = gc5035_write_reg(gc5035, GC5035_REG_VTS_H,
-			       (frame_length >> 8) & GC5035_VTS_H_MASK);
-	if (ret)
-		return ret;
-
-	return gc5035_write_reg(gc5035, GC5035_REG_VTS_L, frame_length & 0xff);
+	return gc5035_write_vts(gc5035);
 }
 
 static int gc5035_enable_test_pattern(struct gc5035 *gc5035, u32 pattern)
@@ -1936,21 +1963,7 @@ static int gc5035_set_ctrl(struct v4l2_ctrl *ctrl)
 	struct gc5035 *gc5035 = container_of(ctrl->handler,
 					     struct gc5035, ctrl_handler);
 	struct i2c_client *client = gc5035->client;
-	s64 max;
 	int ret = 0;
-
-	/* Propagate change of current control to all related controls */
-	switch (ctrl->id) {
-	case V4L2_CID_VBLANK:
-		/* Update max exposure while meeting expected vblanking */
-		max = gc5035->cur_mode->height + ctrl->val
-			- GC5035_EXPOSURE_MARGIN;
-		__v4l2_ctrl_modify_range(gc5035->exposure,
-					 gc5035->exposure->minimum, max,
-					 gc5035->exposure->step,
-					 gc5035->exposure->default_value);
-		break;
-	}
 
 	if (!pm_runtime_get_if_in_use(&client->dev))
 		return 0;
@@ -2024,7 +2037,7 @@ static int gc5035_initialize_controls(struct gc5035 *gc5035)
 					   GC5035_VTS_MAX - mode->height,
 					   4, vblank_def);
 
-	exposure_max = mode->vts_def - GC5035_EXPOSURE_MARGIN;
+	exposure_max = gc5035_exposure_max(mode);
 	gc5035->exposure = v4l2_ctrl_new_std(handler, &gc5035_ctrl_ops,
 					     V4L2_CID_EXPOSURE,
 					     GC5035_EXPOSURE_MIN, exposure_max,
