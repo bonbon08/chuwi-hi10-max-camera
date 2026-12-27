@@ -40,9 +40,9 @@ An AUR package `chuwi-hi10-max-camera-dkms` is planned.
 Manual:
 
 ```sh
-sudo cp -r . /usr/src/chuwi-hi10-max-camera-1.1.0
-sudo sed -i 's/@PKGVER@/1.1.0/' /usr/src/chuwi-hi10-max-camera-1.1.0/dkms.conf
-sudo dkms install chuwi-hi10-max-camera/1.1.0
+sudo cp -r . /usr/src/chuwi-hi10-max-camera-1.1.1
+sudo sed -i 's/@PKGVER@/1.1.1/' /usr/src/chuwi-hi10-max-camera-1.1.1/dkms.conf
+sudo dkms install chuwi-hi10-max-camera/1.1.1
 sudo install -Dm644 modprobe.d/*.conf -t /etc/modprobe.d
 sudo install -Dm644 libcamera/simple/*.yaml -t /usr/share/libcamera/ipa/simple
 sudo install -Dm644 wireplumber/*.conf -t /etc/wireplumber/wireplumber.conf.d
@@ -61,10 +61,11 @@ wpctl status        # Video -> Sources: front and rear camera
 
 ## Changes compared to gcti-camera 1.1
 
-- GC5035: the media bus format is now `SRGGB10` instead of `SGRBG10`. Raw
-  captures from this module show the green pixels on the anti-diagonal, and
-  only RGGB gives correct colours. The wrong order caused a grid pattern and
-  wrong colours on the front camera.
+- GC5035: the media bus format now depends on the mode. Raw captures show
+  that the binned modes (1296x972, 1280x720) are `SRGGB10` while the
+  full-resolution mode (2592x1944) is `SGRBG10`. Upstream reported `SGRBG10`
+  for all modes, which gave a grid pattern and wrong colours in the binned
+  modes (1.0.0 fixed those but broke full resolution; 1.1.1 handles both).
 - GC5035: exposes the `orientation`/`rotation` controls from firmware, so
   libcamera names it "Internal front camera" instead of "gc5035".
 - Added libcamera tuning files and the WirePlumber rule.

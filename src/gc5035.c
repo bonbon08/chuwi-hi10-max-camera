@@ -185,6 +185,7 @@ struct gc5035_mode {
 	u32 hts_def;
 	u32 vts_def;
 	u32 exp_def;
+	u32 code;
 	const struct gc5035_regval *reg_list;
 	size_t num_regs;
 };
@@ -923,6 +924,8 @@ static const struct gc5035_mode gc5035_modes[] = {
 		.exp_def = 0x258,
 		.hts_def = 2920,
 		.vts_def = 2008,
+		/* The full-resolution readout starts on a green pixel. */
+		.code = MEDIA_BUS_FMT_SGRBG10_1X10,
 		.reg_list = gc5035_2592x1944_regs,
 		.num_regs = ARRAY_SIZE(gc5035_2592x1944_regs),
 	},
@@ -933,6 +936,7 @@ static const struct gc5035_mode gc5035_modes[] = {
 		.exp_def = 0x258,
 		.hts_def = 1460,
 		.vts_def = 2008,
+		.code = MEDIA_BUS_FMT_SRGGB10_1X10,
 		.reg_list = gc5035_1296x972_regs,
 		.num_regs = ARRAY_SIZE(gc5035_1296x972_regs),
 	},
@@ -943,6 +947,7 @@ static const struct gc5035_mode gc5035_modes[] = {
 		.exp_def = 0x258,
 		.hts_def = 1896,
 		.vts_def = 1536,
+		.code = MEDIA_BUS_FMT_SRGGB10_1X10,
 		.reg_list = gc5035_1280x720_regs,
 		.num_regs = ARRAY_SIZE(gc5035_1280x720_regs),
 	},
@@ -1577,7 +1582,7 @@ static int gc5035_set_fmt(struct v4l2_subdev *sd,
 				      fmt->format.height);
 
 
-	fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	fmt->format.code = mode->code;
 	fmt->format.width = mode->width;
 	fmt->format.height = mode->height;
 	fmt->format.field = V4L2_FIELD_NONE;
@@ -1625,7 +1630,7 @@ static int gc5035_get_fmt(struct v4l2_subdev *sd,
 	} else {
 		fmt->format.width = mode->width;
 		fmt->format.height = mode->height;
-		fmt->format.code = MEDIA_BUS_FMT_SRGGB10_1X10;
+		fmt->format.code = mode->code;
 		fmt->format.field = V4L2_FIELD_NONE;
 	}
 	mutex_unlock(&gc5035->mutex);
@@ -1637,10 +1642,16 @@ static int gc5035_enum_mbus_code(struct v4l2_subdev *sd,
 			         struct v4l2_subdev_state *sd_state,
 				 struct v4l2_subdev_mbus_code_enum *code)
 {
-	if (code->index != 0)
+	/* The Bayer order depends on the mode, see gc5035_modes[]. */
+	static const u32 codes[] = {
+		MEDIA_BUS_FMT_SRGGB10_1X10,
+		MEDIA_BUS_FMT_SGRBG10_1X10,
+	};
+
+	if (code->index >= ARRAY_SIZE(codes))
 		return -EINVAL;
 
-	code->code = MEDIA_BUS_FMT_SRGGB10_1X10;
+	code->code = codes[code->index];
 
 	return 0;
 }
@@ -1649,18 +1660,23 @@ static int gc5035_enum_frame_sizes(struct v4l2_subdev *sd,
 			           struct v4l2_subdev_state *sd_state,
 				   struct v4l2_subdev_frame_size_enum *fse)
 {
-	if (fse->index >= ARRAY_SIZE(gc5035_modes))
-		return -EINVAL;
+	unsigned int i, n = 0;
 
-	if (fse->code != MEDIA_BUS_FMT_SRGGB10_1X10)
-		return -EINVAL;
+	for (i = 0; i < ARRAY_SIZE(gc5035_modes); i++) {
+		if (gc5035_modes[i].code != fse->code)
+			continue;
+		if (n++ != fse->index)
+			continue;
 
-	fse->min_width  = gc5035_modes[fse->index].width;
-	fse->max_width  = gc5035_modes[fse->index].width;
-	fse->max_height = gc5035_modes[fse->index].height;
-	fse->min_height = gc5035_modes[fse->index].height;
+		fse->min_width  = gc5035_modes[i].width;
+		fse->max_width  = gc5035_modes[i].width;
+		fse->max_height = gc5035_modes[i].height;
+		fse->min_height = gc5035_modes[i].height;
 
-	return 0;
+		return 0;
+	}
+
+	return -EINVAL;
 }
 
 static int __gc5035_start_stream(struct gc5035 *gc5035)
