@@ -11,7 +11,7 @@ depends=('dkms' 'libcamera' 'libcamera-ipa' 'pipewire-libcamera')
 optdepends=('wireplumber: hide the raw IPU6 /dev/video nodes from applications'
             'gst-plugin-libcamera: direct libcamerasrc access from GStreamer')
 source=("$_pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('813589044a4b285bf968ba836c0e9f922dfba255304e6072d5495843e99e3cdf')
 
 package() {
   cd "$_pkgname-$pkgver"

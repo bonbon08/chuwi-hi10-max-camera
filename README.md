@@ -85,8 +85,9 @@ wpctl status        # Video -> Sources: front and rear camera
   terminal) gets a cast in the opposite colour.
 - libcamera's AGC moves in small steps, so the first time a camera is opened
   after login it takes a few seconds to reach full brightness in a dark room.
-  High gain in very dark rooms means visible noise. The rear camera has a slightly pink
-  centre (lens shading), which the libcamera software ISP doesn't correct.
+  High gain in very dark rooms means visible noise.
+- The rear camera has a slightly pink centre (lens shading), which the
+  libcamera software ISP doesn't correct.
 - No autofocus. The rear camera's VCM (`dw9714`, `0x0c`) isn't bound.
 - Raw `/dev/video*` nodes can't be used directly (e.g. in VLC). Use
   libcamera/PipeWire apps.
